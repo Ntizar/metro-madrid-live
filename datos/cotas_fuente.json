@@ -1,0 +1,64 @@
+{
+  "_doc": "Cotas con fuente documental. Manda sobre las cotas de railhead del catalogo (que son estimaciones del modelo, ver avisos de datos/red.json). Cada ancla declara su fuente y su tipo: 'profundidad' = metros bajo la calle (negativo hacia abajo); 'cota_absoluta' = metros sobre el nivel del mar del anden. Tolerancia por defecto 5 m. Ver scripts/verificar_cotas_fuente.py.",
+  "_actualizado": "2026-12-08",
+  "tolerancia_m": 5.0,
+  "anclas": [
+    {
+      "estacion": "CUATRO CAMINOS",
+      "linea": "6",
+      "elemento": "anden",
+      "tipo": "profundidad",
+      "valor_m": -45,
+      "fuente": "Wikipedia (Linea 6): andenes de L6 a 45 m bajo la calle; El Espanol 2025-04-29; madridmetro.org",
+      "conflicto": "Wikipedia (Metro de Madrid, nota 11) dice 49 m. El Espanol precisa que los 49 m son el tramo de tunel Cuatro Caminos-Guzman el Bueno, no el anden."
+    },
+    {
+      "estacion": "TRIBUNAL",
+      "linea": "1",
+      "elemento": "anden",
+      "tipo": "cota_absoluta",
+      "valor_m": 650,
+      "fuente": "Interempresas 2021, 'Actualizacion de accesos en la estacion de Tribunal': anden de L1 a cota absoluta aproximada de 650"
+    },
+    {
+      "estacion": "TRIBUNAL",
+      "linea": "10",
+      "elemento": "anden",
+      "tipo": "cota_absoluta",
+      "valor_m": 625,
+      "fuente": "Interempresas 2021: anden de L10 a cota absoluta aproximada de 625; L10 a 40 m de profundidad bajo L1",
+      "nota": "Es la prueba de que la cota depende de la estacion y no de la linea: L10 va 25 m POR DEBAJO de L1."
+    },
+    {
+      "estacion": "SOL",
+      "elemento": "vestibulo",
+      "tipo": "profundidad",
+      "valor_m": -9.92,
+      "fuente": "TFG UPM (Iniesta Munoz), 'La arquitectura de Metro de Madrid': vestibulo de Sol a 9,92 m"
+    },
+    {
+      "estacion": "GRAN VIA",
+      "elemento": "vestibulo",
+      "tipo": "profundidad",
+      "valor_m": -14.72,
+      "fuente": "TFG UPM (Iniesta Munoz): vestibulo de Gran Via a 14,72 m bajo la Gran Via"
+    }
+  ],
+  "referencias_de_epoca": [
+    {
+      "ambito": "estaciones hasta 1978",
+      "profundidad_media_m": 17,
+      "fuente": "Revista Urbanismo COAM n33: profundidad media > 17 m"
+    },
+    {
+      "ambito": "lineas de galibo ancho 1978-1986",
+      "profundidad_media_m": 26,
+      "fuente": "Revista Urbanismo COAM n33: media de 26 m en las lineas de galibo ancho 1978-1986"
+    },
+    {
+      "ambito": "estaciones nuevas con criterio Madrid",
+      "profundidad_media_m": 16,
+      "fuente": "Revista Urbanismo COAM n33: media 16 m"
+    }
+  ]
+}
