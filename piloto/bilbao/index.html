@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bilbao · piloto de estación caminable | Metro de Madrid</title>
+<style>
+  :root{
+    --tinta:#eef2f7; --tenue:#9aa8b8; --fondo:#070b12; --panel:rgba(12,18,28,.82);
+    --linea1:#2DBEF0; --linea4:#B65518; --acento:#7fd1ff; --borde:rgba(255,255,255,.12);
+    --fuente:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--fondo);color:var(--tinta);font-family:var(--fuente);overflow:hidden;overscroll-behavior:none}
+  #lienzo{display:block;width:100%;height:100%;touch-action:none}
+  .hud{position:fixed;pointer-events:none;z-index:5}
+  .hud.arriba{top:0;left:0;right:0;padding:14px 16px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+  .marca{display:flex;flex-direction:column;gap:6px}
+  .marca b{font-size:15px;letter-spacing:.01em;font-weight:650}
+  .marca small{color:var(--tenue);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+  .chips{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--borde);
+        border-radius:999px;padding:4px 10px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;backdrop-filter:blur(8px)}
+  .chip i{width:8px;height:8px;border-radius:2px;display:inline-block}
+  .cota{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:8px 12px;text-align:right;backdrop-filter:blur(8px)}
+  .cota strong{display:block;font-size:18px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .cota span{font-size:10.5px;color:var(--tenue);letter-spacing:.12em;text-transform:uppercase}
+  .abajo{bottom:0;left:0;right:0;padding:16px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+  .pista{pointer-events:auto;background:var(--panel);border:1px solid var(--borde);border-radius:999px;
+         padding:9px 16px;font-size:12.5px;color:#dbe6f2;backdrop-filter:blur(10px);display:flex;gap:10px;align-items:center}
+  kbd{background:#1b2534;border:1px solid #2b3748;border-bottom-width:2px;border-radius:5px;padding:1px 5px;font-size:11px;font-family:ui-monospace,monospace}
+  .cruzeta{position:fixed;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;
+           background:rgba(255,255,255,.55);box-shadow:0 0 8px rgba(0,0,0,.6);opacity:0;transition:opacity .2s;z-index:4}
+  body.enJuego .cruzeta{opacity:1}
+  body.enJuego .abajo{opacity:.25;transition:opacity .6s}
+  body.enJuego{margin:0;cursor:none}
+  #inicio{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:
+    radial-gradient(120% 90% at 50% 0%,#122033 0%,#070b12 60%,#04070c 100%)}
+  .tarjeta{max-width:520px;padding:34px 34px 28px;border:1px solid var(--borde);border-radius:20px;
+           background:rgba(9,14,22,.86);backdrop-filter:blur(14px);text-align:left}
+  .tarjeta h1{margin:0 0 6px;font-size:30px;letter-spacing:-.02em;line-height:1.12}
+  .tarjeta h1 em{font-style:normal;color:var(--acento)}
+  .tarjeta p{margin:10px 0 0;color:#b9c6d6;font-size:13.5px;line-height:1.55}
+  .tarjeta .nota{margin-top:16px;font-size:11.5px;color:var(--tenue);line-height:1.5;border-top:1px solid var(--borde);padding-top:12px}
+  .boton{margin-top:20px;display:inline-flex;align-items:center;gap:9px;background:var(--acento);color:#04121c;
+         border:0;border-radius:999px;padding:12px 22px;font:inherit;font-weight:650;font-size:14px;cursor:pointer}
+  .boton:hover{filter:brightness(1.07)}
+  #carga{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--tenue);z-index:11}
+  #error{position:fixed;inset:auto 16px 16px 16px;background:#2a1013;border:1px solid #7a2b33;color:#ffd7db;
+         padding:12px 16px;border-radius:12px;font-size:13px;display:none;z-index:20}
+  .oculto{display:none!important}
+  @media(max-width:560px){ .tarjeta{margin:16px;padding:24px} .tarjeta h1{font-size:24px} }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div class="cruzeta"></div>
+
+<header class="hud arriba">
+  <div class="marca">
+    <b>Bilbao</b>
+    <small id="sitio">Calle · a pie de boca</small>
+    <div class="chips">
+      <span class="chip"><i style="background:var(--linea1)"></i>L1</span>
+      <span class="chip"><i style="background:var(--linea4)"></i>L4</span>
+      <span class="chip" id="chipAnden">andén 21 · L1</span>
+    </div>
+  </div>
+  <div class="cota">
+    <strong id="prof">—</strong>
+    <span id="profTxt">bajo la calle</span>
+  </div>
+</header>
+
+<div class="hud abajo">
+  <div class="pista" id="pista">
+    <span id="pistaTxt">Haz clic para bajar andando</span>
+    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> mover · <kbd>shift</kbd> correr · <kbd>esc</kbd> salir</span>
+  </div>
+</div>
+
+<div id="inicio">
+  <div class="tarjeta">
+    <h1>Bilbao, <em>a pie</em></h1>
+    <p>El piloto de estación caminable del gemelo digital del Metro de Madrid. Se entra desde la
+       calle, se baja por la escalera hasta el vestíbulo y se recorre el andén de la L1. Cuarenta
+       metros bajo la superficie.</p>
+    <button class="boton" id="entrar">Entrar andando →</button>
+    <div class="nota">Geometría del catálogo funcional r2 (cotas de railhead estimadas, no levantadas).
+      Anchuras, acabados y mobiliario son reconstrucción paramétrica: la estación se parece, no es un
+      levantamiento. Piloto de calidad, no plano de obra.</div>
+  </div>
+</div>
+
+<div id="carga">Preparando la estación…</div>
+<div id="error"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
