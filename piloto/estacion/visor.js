@@ -9,7 +9,8 @@ const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+const Q = new URLSearchParams(location.search);
+renderer.toneMappingExposure = parseFloat(Q.get('ex') || '1.3');
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const escena = new THREE.Scene();
@@ -49,7 +50,7 @@ function material() {
     roughness: 1,
     metalness: 0.0,
     lightMap: mapas.luz,
-    lightMapIntensity: 3.6,
+    lightMapIntensity: parseFloat(Q.get('lm') || '3.6'),
     envMapIntensity: 0.5,
     dithering: true
   });
