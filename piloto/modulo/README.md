@@ -1,0 +1,50 @@
+# Módulo de andén horneado (Blender → three.js)
+
+Una sola pieza, hecha de verdad, en vez de una estación entera hecha de cajas.
+
+## Por qué
+
+El piloto anterior iluminaba en tiempo real: una `PointLight` con mapa de sombra. Eso produce
+exactamente lo que se veía — sombras duras, bandas y parpadeo — y además cuesta fps. Un interior
+estático no se ilumina así: se **hornea**.
+
+## Cómo se hace ahora
+
+```
+blender -b -P modulo.py     # 20 min en 2 núcleos sin GPU
+```
+
+1. **Geometría con bisel real de 12 mm.** Las aristas vivas no devuelven luz; el bisel sí. Es la
+   diferencia entre «caja de color» y «superficie».
+2. **Materiales PBR procedurales** en Cycles: terrazzo con árido de dos escalas y juntas
+   rehundidas, cerámica 30×60 con mortero, granito, madera, acero, podotáctil con resalte.
+3. **Horneado a 2048 sobre un atlas UV único**, cuatro mapas:
+   - `albedo.png` — color sin luz (difusa pura).
+   - `luz.png` — iluminación directa + rebote de 3 fluorescentes y 3 lavados de pared.
+   - `rugosidad.png` — del shader.
+   - `normal.png` — relieve del bump, en espacio tangente.
+4. **Export GLB** (1.188 triángulos) + los cuatro PNG.
+
+En el navegador: **cero luces y cero sombras en tiempo real**. `MeshStandardMaterial` con `map`,
+`normalMap`, `roughnessMap` y `lightMap` (el atlas, en `uv1`). La luz va dentro de la textura.
+
+## Números
+
+| | |
+|---|---|
+| Triángulos por módulo | 1.188 |
+| Texturas | 4 × 2048² (9,5 MB en PNG) |
+| Luces en tiempo real | 0 |
+| Horneado | ~20 min (2 vCPU, sin GPU), una vez |
+| Coste en el navegador | el de dibujar 1 malla con 4 texturas |
+
+## Repetir
+
+El módulo se instancia: 12 m × N. La luz horneada se repite con él, así que la variación entre
+módulos hay que meterla con decales (manchas, carteles) encima, no rehorneando.
+
+## Pendiente
+
+- Bajar los PNG a KTX2 (Basis) para que pesen una cuarta parte.
+- Horneado de AO aparte, para oscurecer rincones.
+- Un segundo módulo con la boca del túnel, que es donde el jugador entra.
