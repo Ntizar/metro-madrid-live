@@ -59,98 +59,255 @@
   const datos = { estacion: null };
 
   /* ------------------------------------------------------------------ *
-   *  Texturas procedurales
+   *  Texturas procedurales con altura → normal y rugosidad
+   *  (todo se genera aquí: el color no basta, la luz necesita relieve)
    * ------------------------------------------------------------------ */
   function lienzo(w, h) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     return [c, c.getContext('2d')];
   }
-  function tex(c, rx = 1, ry = 1, aniso = 8) {
+  function tex(c, rx = 1, ry = 1, opciones) {
+    const o = opciones || {};
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(rx, ry);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = Math.min(aniso, S.renderer.capabilities.getMaxAnisotropy());
+    t.colorSpace = (o.srgb === false) ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    t.anisotropy = Math.min(o.aniso || 8, S.renderer.capabilities.getMaxAnisotropy());
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.needsUpdate = true;
     return t;
   }
-  function ruido(ctx, w, h, amt, alfa) {
+  // Normal map a partir de un lienzo de alturas (Sobel envolvente)
+  function mapaNormal(cvAlturas, fuerza) {
+    const w = cvAlturas.width, h = cvAlturas.height;
+    const datos = cvAlturas.getContext('2d').getImageData(0, 0, w, h).data;
+    const [cv, ctx] = lienzo(w, h);
+    const salida = ctx.createImageData(w, h), s = salida.data;
+    const f = fuerza === undefined ? 2.2 : fuerza;
+    const H = (x, y) => {
+      x = (x + w) % w; y = (y + h) % h;
+      return datos[(y * w + x) * 4] / 255;
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = (H(x + 1, y) - H(x - 1, y)) * f;
+        const dy = (H(x, y + 1) - H(x, y - 1)) * f;
+        let nx = -dx, ny = -dy, nz = 1;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        const i4 = (y * w + x) * 4;
+        s[i4] = ((nx / l) * 0.5 + 0.5) * 255;
+        s[i4 + 1] = ((ny / l) * 0.5 + 0.5) * 255;
+        s[i4 + 2] = ((nz / l) * 0.5 + 0.5) * 255;
+        s[i4 + 3] = 255;
+      }
+    }
+    ctx.putImageData(salida, 0, 0);
+    return cv;
+  }
+  function mapaRugosidad(cvAlturas, pulido, rugoso) {
+    const w = cvAlturas.width, h = cvAlturas.height;
+    const datos = cvAlturas.getContext('2d').getImageData(0, 0, w, h).data;
+    const [cv, ctx] = lienzo(w, h);
+    const salida = ctx.createImageData(w, h), s = salida.data;
+    for (let i = 0; i < datos.length; i += 4) {
+      const a = datos[i] / 255;                    // 1 = resalte, 0 = junta
+      const v = (rugoso - (rugoso - pulido) * a) * 255;
+      s[i] = s[i + 1] = s[i + 2] = v; s[i + 3] = 255;
+    }
+    ctx.putImageData(salida, 0, 0);
+    return cv;
+  }
+
+  function ruido(ctx, w, h, amt) {
     const img = ctx.getImageData(0, 0, w, h), d = img.data;
     for (let i = 0; i < d.length; i += 4) {
       const n = (Math.random() - 0.5) * amt;
       d[i] += n; d[i + 1] += n; d[i + 2] += n;
-      if (alfa) d[i + 3] = alfa;
     }
     ctx.putImageData(img, 0, 0);
   }
+  function ruidoSuave(ctx, w, h, radio, alfa, tono) {
+    if (String(tono).indexOf(',') < 0) tono = tono + ',' + tono + ',' + tono;
+    for (let i = 0; i < 220; i++) {
+      const x = Math.random() * w, y = Math.random() * h, r = radio * (0.5 + Math.random());
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(' + tono + ',' + alfa + ')');
+      g.addColorStop(1, 'rgba(' + tono + ',0)');
+      ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  }
 
-  // Baldosa de andén 60×60 cm, juntas oscuras, manchas de uso
-  function texBaldosa() {
-    const [c, x] = lienzo(512, 512);
-    x.fillStyle = '#b9bcc0'; x.fillRect(0, 0, 512, 512);
-    const n = 4, s = 512 / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const g = 176 + Math.random() * 22;
-      x.fillStyle = `rgb(${g | 0},${(g + 2) | 0},${(g + 5) | 0})`;
-      x.fillRect(i * s + 2, j * s + 2, s - 4, s - 4);
-      x.strokeStyle = 'rgba(90,95,100,.35)'; x.lineWidth = 1.4;
-      x.strokeRect(i * s + 2, j * s + 2, s - 4, s - 4);
-      // manchas
-      for (let k = 0; k < 5; k++) {
-        x.fillStyle = `rgba(120,124,128,${Math.random() * 0.09})`;
-        x.beginPath(); x.arc(i * s + Math.random() * s, j * s + Math.random() * s, Math.random() * s * 0.35, 0, 7); x.fill();
+  // ---------- Terrazzo pulido de andén (baldosas de 80 cm) ----------
+  function terrazzo() {
+    const T = 1024, N = 4, s = T / N;          // 4×4 losas
+    const [cv, x] = lienzo(T, T);
+    const [cvA, xa] = lienzo(T, T);            // alturas
+    x.fillStyle = '#9a9c9e'; x.fillRect(0, 0, T, T);
+    xa.fillStyle = '#c8c8c8'; xa.fillRect(0, 0, T, T);
+    const trozos = ['#6e7276', '#8d9195', '#b9bdc0', '#dcdedf', '#4c5054', '#a2a6a9'];
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        // base de la losa, con tono propio
+        const g = 150 + Math.random() * 22;
+        x.fillStyle = 'rgb(' + (g | 0) + ',' + ((g + 1) | 0) + ',' + ((g + 2) | 0) + ')';
+        x.fillRect(i * s + 3, j * s + 3, s - 6, s - 6);
+        // árido del terrazzo
+        for (let k = 0; k < 720; k++) {
+          const px = i * s + 6 + Math.random() * (s - 12);
+          const py = j * s + 6 + Math.random() * (s - 12);
+          const r = 1.1 + Math.random() * 3.4;
+          x.fillStyle = trozos[(Math.random() * trozos.length) | 0];
+          x.globalAlpha = 0.35 + Math.random() * 0.45;
+          x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
+          xa.fillStyle = 'rgb(' + ((190 + Math.random() * 40) | 0) + ',0,0)';
+          xa.beginPath(); xa.arc(px, py, r, 0, 7); xa.fill();
+        }
+        x.globalAlpha = 1;
+        // junta rehundida
+        x.fillStyle = 'rgba(58,60,62,.75)';
+        x.fillRect(i * s, j * s, s, 5);
+        x.fillRect(i * s, j * s, 5, s);
+        xa.fillStyle = '#1e1e1e';
+        xa.fillRect(i * s, j * s, s, 5);
+        xa.fillRect(i * s, j * s, 5, s);
       }
     }
-    x.fillStyle = 'rgba(70,74,78,.55)';
-    for (let i = 0; i <= n; i++) { x.fillRect(i * s - 1, 0, 2, 512); x.fillRect(0, i * s - 1, 512, 2); }
-    ruido(x, 512, 512, 12);
-    return c;
+    ruidoSuave(x, T, T, 90, 0.16, '90,92,94');
+    ruidoSuave(x, T, T, 40, 0.2, '215,217,218');
+    ruido(x, T, T, 10);
+    return { color: cv, altura: cvA };
   }
 
-  // Franja podotáctil amarilla
-  function texPodotactil() {
-    const [c, x] = lienzo(256, 256);
-    x.fillStyle = '#e0b21c'; x.fillRect(0, 0, 256, 256);
-    x.fillStyle = '#c99b12';
-    const s = 256 / 8;
-    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
-      x.beginPath(); x.arc(i * s + s / 2, j * s + s / 2, s * 0.24, 0, 7); x.fill();
-      x.fillStyle = 'rgba(255,230,150,.5)';
-      x.beginPath(); x.arc(i * s + s / 2 - 1, j * s + s / 2 - 1, s * 0.14, 0, 7); x.fill();
-      x.fillStyle = '#c99b12';
+  // ---------- Cerámica blanca de pared (30×60) con bisel ----------
+  function ceramica() {
+    const T = 1024, cx = 8, cy = 4;             // 8 columnas × 4 filas por losa
+    const w = T / cx, h = T / cy;
+    const [cv, x] = lienzo(T, T);
+    const [cvA, xa] = lienzo(T, T);
+    x.fillStyle = '#c9ccce'; x.fillRect(0, 0, T, T);   // junta
+    xa.fillStyle = '#252525'; xa.fillRect(0, 0, T, T);
+    for (let i = 0; i < cx; i++) {
+      for (let j = 0; j < cy; j++) {
+        const g = 236 + Math.random() * 12;
+        x.fillStyle = 'rgb(' + (g | 0) + ',' + (g | 0) + ',' + ((g - 3) | 0) + ')';
+        x.fillRect(i * w + 3, j * h + 3, w - 6, h - 6);
+        // bisel: borde claro arriba, sombra abajo
+        const gr = x.createLinearGradient(0, j * h + 3, 0, j * h + h - 3);
+        gr.addColorStop(0, 'rgba(255,255,255,.55)');
+        gr.addColorStop(0.12, 'rgba(255,255,255,0)');
+        gr.addColorStop(0.88, 'rgba(0,0,0,0)');
+        gr.addColorStop(1, 'rgba(0,0,0,.16)');
+        x.fillStyle = gr; x.fillRect(i * w + 3, j * h + 3, w - 6, h - 6);
+        xa.fillStyle = '#e6e6e6'; xa.fillRect(i * w + 3, j * h + 3, w - 6, h - 6);
+        xa.strokeStyle = '#8a8a8a'; xa.lineWidth = 3;
+        xa.strokeRect(i * w + 3, j * h + 3, w - 6, h - 6);
+      }
     }
-    ruido(x, 256, 256, 10);
-    return c;
+    ruidoSuave(x, T, T, 70, 0.05, '150,155,160');
+    ruido(x, T, T, 5);
+    return { color: cv, altura: cvA };
   }
 
-  // Alicatado de pared: piezas verticales 15×30 cm con junta
-  function texAlicatado() {
-    const [c, x] = lienzo(512, 512);
-    x.fillStyle = '#dfe3e6'; x.fillRect(0, 0, 512, 512);
-    const cw = 512 / 8, ch = 512 / 8;
-    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
-      const g = 224 + Math.random() * 14;
-      x.fillStyle = `rgb(${g | 0},${(g + 2) | 0},${(g + 4) | 0})`;
-      x.fillRect(i * cw + 1.5, j * ch + 1.5, cw - 3, ch - 3);
+  // ---------- Granito del zócalo ----------
+  function granito(base) {
+    const T = 512;
+    const [cv, x] = lienzo(T, T);
+    x.fillStyle = 'rgb(' + base + ',' + base + ',' + (base + 2) + ')';
+    x.fillRect(0, 0, T, T);
+    for (let i = 0; i < 5200; i++) {
+      const g = base - 24 + Math.random() * 62;
+      x.fillStyle = 'rgba(' + (g | 0) + ',' + (g | 0) + ',' + ((g + 2) | 0) + ',' + (0.25 + Math.random() * 0.5) + ')';
+      x.fillRect(Math.random() * T, Math.random() * T, 1 + Math.random() * 2.4, 1 + Math.random() * 2.4);
     }
-    x.strokeStyle = 'rgba(150,155,160,.55)'; x.lineWidth = 2;
-    for (let i = 0; i <= 8; i++) { x.beginPath(); x.moveTo(i * cw, 0); x.lineTo(i * cw, 512); x.stroke(); x.beginPath(); x.moveTo(0, i * ch); x.lineTo(512, i * ch); x.stroke(); }
-    ruido(x, 512, 512, 8);
-    return c;
+    ruidoSuave(x, T, T, 50, 0.12, '240,240,240');
+    return cv;
   }
 
-  // Hormigón visto
-  function texHormigon(base = 118) {
-    const [c, x] = lienzo(512, 512);
-    x.fillStyle = `rgb(${base},${base + 2},${base + 4})`; x.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 900; i++) {
-      x.fillStyle = `rgba(${base - 30},${base - 28},${base - 26},${Math.random() * 0.11})`;
-      x.beginPath(); x.arc(Math.random() * 512, Math.random() * 512, Math.random() * 26, 0, 7); x.fill();
+  // ---------- Franja podotáctil, con resalte real ----------
+  function podotactil() {
+    const T = 512, n = 8, s = T / n;
+    const [cv, x] = lienzo(T, T);
+    const [cvA, xa] = lienzo(T, T);
+    x.fillStyle = '#d8a81a'; x.fillRect(0, 0, T, T);
+    xa.fillStyle = '#3a3a3a'; xa.fillRect(0, 0, T, T);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const px = i * s + s / 2, py = j * s + s / 2, r = s * 0.26;
+        const g = x.createRadialGradient(px - r * 0.3, py - r * 0.3, 0, px, py, r);
+        g.addColorStop(0, '#f6d76a'); g.addColorStop(0.7, '#d8a81a'); g.addColorStop(1, '#a87d0c');
+        x.fillStyle = g; x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
+        xa.fillStyle = '#ffffff'; xa.beginPath(); xa.arc(px, py, r, 0, 7); xa.fill();
+      }
     }
-    x.strokeStyle = 'rgba(0,0,0,.16)'; x.lineWidth = 2;
-    x.strokeRect(0, 0, 512, 512);
-    x.beginPath(); x.moveTo(0, 256); x.lineTo(512, 256); x.stroke();
-    ruido(x, 512, 512, 16);
-    return c;
+    ruidoSuave(x, T, T, 30, 0.18, '90,80,40');
+    ruido(x, T, T, 8);
+    return { color: cv, altura: cvA };
+  }
+
+  // ---------- Hormigón visto (forjados y túneles) ----------
+  function hormigon(base) {
+    const T = 512;
+    const [cv, x] = lienzo(T, T);
+    const [cvA, xa] = lienzo(T, T);
+    x.fillStyle = 'rgb(' + base + ',' + (base + 2) + ',' + (base + 4) + ')';
+    x.fillRect(0, 0, T, T);
+    xa.fillStyle = '#b4b4b4'; xa.fillRect(0, 0, T, T);
+    ruidoSuave(x, T, T, 70, 0.16, String(base - 40));
+    ruidoSuave(x, T, T, 30, 0.14, String(base + 40));
+    // poros y coqueras
+    for (let i = 0; i < 260; i++) {
+      const px = Math.random() * T, py = Math.random() * T, r = 0.8 + Math.random() * 2.2;
+      x.fillStyle = 'rgba(0,0,0,' + (0.12 + Math.random() * 0.2) + ')';
+      x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
+      xa.fillStyle = '#2a2a2a'; xa.beginPath(); xa.arc(px, py, r, 0, 7); xa.fill();
+    }
+    // junta de encofrado
+    x.strokeStyle = 'rgba(0,0,0,.28)'; x.lineWidth = 3;
+    x.beginPath(); x.moveTo(0, T / 2); x.lineTo(T, T / 2); x.stroke();
+    xa.strokeStyle = '#3a3a3a'; xa.lineWidth = 4;
+    xa.beginPath(); xa.moveTo(0, T / 2); xa.lineTo(T, T / 2); xa.stroke();
+    ruido(x, T, T, 14);
+    return { color: cv, altura: cvA };
+  }
+
+  // ---------- Manchas y pátina (decales con alfa) ----------
+  function texMancha(tipo) {
+    const T = 512;
+    const [cv, x] = lienzo(T, T);
+    const centros = [];
+    const n = tipo === 'rodadura' ? 34 : 16;
+    for (let i = 0; i < n; i++) {
+      centros.push({
+        x: T / 2 + (Math.random() - 0.5) * T * (tipo === 'rodadura' ? 0.28 : 0.62),
+        y: T / 2 + (Math.random() - 0.5) * T * 0.82,
+        r: (tipo === 'rodadura' ? 26 : 40) + Math.random() * (tipo === 'rodadura' ? 50 : 110),
+        a: 0.10 + Math.random() * 0.24
+      });
+    }
+    centros.forEach((c) => {
+      const g = x.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r);
+      g.addColorStop(0, 'rgba(26,24,22,' + c.a + ')');
+      g.addColorStop(0.55, 'rgba(30,28,26,' + c.a * 0.5 + ')');
+      g.addColorStop(1, 'rgba(30,28,26,0)');
+      x.fillStyle = g; x.fillRect(c.x - c.r, c.y - c.r, c.r * 2, c.r * 2);
+    });
+    ruido(x, T, T, 12);
+    return cv;
+  }
+
+  // ---------- Acero cepillado ----------
+  function acero() {
+    const T = 512;
+    const [cv, x] = lienzo(T, T);
+    x.fillStyle = '#b6bec6'; x.fillRect(0, 0, T, T);
+    for (let i = 0; i < 2600; i++) {
+      const y = Math.random() * T, g = 150 + Math.random() * 90;
+      x.strokeStyle = 'rgba(' + (g | 0) + ',' + ((g + 4) | 0) + ',' + ((g + 8) | 0) + ',' + (0.15 + Math.random() * 0.4) + ')';
+      x.lineWidth = 0.6 + Math.random();
+      x.beginPath(); x.moveTo(0, y); x.lineTo(T, y + (Math.random() - 0.5) * 2); x.stroke();
+    }
+    return cv;
   }
 
   // Fachada con ventanas, para dar escala en la calle
@@ -251,7 +408,13 @@
   function texCoche(linea) {
     const W = 2048, H = 512;
     const [c, x] = lienzo(W, H);
+    const [cA, xA] = lienzo(W, H);
+    xA.fillStyle = '#d8d8d8'; xA.fillRect(0, 0, W, H);
     x.fillStyle = '#eef1f3'; x.fillRect(0, 0, W, H);
+    // pátina: la mitad baja se ensucia
+    const gs = x.createLinearGradient(0, H * 0.55, 0, H);
+    gs.addColorStop(0, 'rgba(70,64,58,0)'); gs.addColorStop(0.75, 'rgba(70,64,58,.16)'); gs.addColorStop(1, 'rgba(58,52,46,.34)');
+    x.fillStyle = gs; x.fillRect(0, H * 0.55, W, H * 0.45);
     // banda azul y filete rojo
     x.fillStyle = '#1a3b6d'; x.fillRect(0, H * 0.62, W, H * 0.16);
     x.fillStyle = '#c8102e'; x.fillRect(0, H * 0.78, W, H * 0.035);
@@ -261,6 +424,8 @@
       const w = W / nv * 0.62, px = (i + 0.5) * (W / nv) - w / 2;
       x.fillStyle = '#20303f';
       x.beginPath(); x.roundRect(px, H * 0.18, w, H * 0.3, 10); x.fill();
+      xA.fillStyle = '#2a2a2a';
+      xA.beginPath(); xA.roundRect(px, H * 0.18, w, H * 0.3, 10); xA.fill();
       x.fillStyle = 'rgba(150,200,235,.22)';
       x.beginPath(); x.roundRect(px + 6, H * 0.2, w * 0.3, H * 0.26, 8); x.fill();
     }
@@ -268,6 +433,8 @@
     [0.18, 0.5, 0.82].forEach((f) => {
       const w = W * 0.075, px = W * f - w / 2;
       x.fillStyle = '#d7dbdf'; x.fillRect(px, H * 0.1, w, H * 0.72);
+      xA.fillStyle = '#f0f0f0'; xA.fillRect(px, H * 0.1, w, H * 0.72);
+      xA.fillStyle = '#222'; xA.fillRect(px + w * 0.16, H * 0.16, w * 0.68, H * 0.3);
       x.strokeStyle = '#9aa1a8'; x.lineWidth = 4; x.strokeRect(px, H * 0.1, w, H * 0.72);
       x.fillStyle = '#20303f'; x.fillRect(px + w * 0.16, H * 0.16, w * 0.68, H * 0.3);
     });
@@ -279,38 +446,96 @@
     x.fillStyle = '#5b6672'; x.font = '600 30px Inter, Arial'; x.textAlign = 'left';
     x.fillText('Metro de Madrid', W * 0.06, H * 0.7);
     ruido(x, W, H, 6);
-    return c;
+    return { color: c, altura: cA };
   }
 
   /* ------------------------------------------------------------------ *
    *  Materiales
    * ------------------------------------------------------------------ */
   const MAT = {};
+  // mismo material con la textura escalada a la superficie real (una losa = 3,2 m)
+  function conRepeat(mat, rx, ry) {
+    const m = mat.clone();
+    ['map', 'normalMap', 'roughnessMap', 'emissiveMap'].forEach((k) => {
+      if (m[k]) { const t = m[k].clone(); t.needsUpdate = true; t.repeat.set(rx, ry); m[k] = t; }
+    });
+    return m;
+  }
   function prepararMateriales() {
     const env = texEntorno();
-    const baldosa = tex(texBaldosa(), 6, 24);
-    MAT.anden = new THREE.MeshStandardMaterial({ map: baldosa, roughness: 0.72, metalness: 0.02, color: 0xbfc4c8, envMap: env, envMapIntensity: 0.25 });
-    MAT.podotactil = new THREE.MeshStandardMaterial({ map: tex(texPodotactil(), 1, 40), roughness: 0.8, envMap: env, envMapIntensity: 0.15 });
-    MAT.alborde = new THREE.MeshStandardMaterial({ map: tex(texAlicatado(), 8, 1), roughness: 0.35, metalness: 0.05, color: 0xe6eaee, envMap: env, envMapIntensity: 0.35 });
-    MAT.pared = new THREE.MeshStandardMaterial({ map: tex(texHormigon(124), 4, 1), roughness: 0.88, color: 0xd8dde2, envMap: env, envMapIntensity: 0.18 });
-    MAT.bóveda = new THREE.MeshStandardMaterial({ map: tex(texHormigon(96), 6, 1), roughness: 0.92, color: 0xb9c0c7, envMap: env, envMapIntensity: 0.12 });
-    MAT.hormigon = new THREE.MeshStandardMaterial({ map: tex(texHormigon(108), 3, 1), roughness: 0.9, envMap: env, envMapIntensity: 0.14 });
-    MAT.fachada = new THREE.MeshStandardMaterial({ map: tex(texFachada(), 3, 2), roughness: 0.85, color: 0xcfc8bf, envMap: env, envMapIntensity: 0.2 });
+    S.escena.environment = env;
+
+    const tz = terrazzo();
+    MAT.anden = new THREE.MeshStandardMaterial({
+      map: tex(tz.color, 6, 22),
+      normalMap: tex(mapaNormal(tz.altura, 3.0), 6, 22, { srgb: false }),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: tex(mapaRugosidad(tz.altura, 0.30, 0.9), 6, 22, { srgb: false }),
+      roughness: 1, metalness: 0.06, color: 0xc8ccd0, envMap: env, envMapIntensity: 0.55
+    });
+
+    const cm = ceramica();
+    MAT.alborde = new THREE.MeshStandardMaterial({
+      map: tex(cm.color, 10, 1),
+      normalMap: tex(mapaNormal(cm.altura, 2.4), 10, 1, { srgb: false }),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: tex(mapaRugosidad(cm.altura, 0.16, 0.62), 10, 1, { srgb: false }),
+      roughness: 1, metalness: 0.04, envMap: env, envMapIntensity: 0.75
+    });
+
+    MAT.zocalo = new THREE.MeshStandardMaterial({
+      map: tex(granito(62), 1, 1), roughness: 0.42, metalness: 0.1, envMap: env, envMapIntensity: 0.5
+    });
+
+    const pt = podotactil();
+    MAT.podotactil = new THREE.MeshStandardMaterial({
+      map: tex(pt.color, 1, 40),
+      normalMap: tex(mapaNormal(pt.altura, 4.0), 1, 40, { srgb: false }),
+      normalScale: new THREE.Vector2(1, 1),
+      roughness: 0.72, metalness: 0.05, envMap: env, envMapIntensity: 0.25
+    });
+
+    const hc = hormigon(126);
+    MAT.pared = new THREE.MeshStandardMaterial({
+      map: tex(hc.color, 3, 1),
+      normalMap: tex(mapaNormal(hc.altura, 1.6), 3, 1, { srgb: false }),
+      roughness: 0.9, metalness: 0.02, color: 0xc9ced4, envMap: env, envMapIntensity: 0.25
+    });
+    const ht = hormigon(92);
+    MAT.bóveda = new THREE.MeshStandardMaterial({
+      map: tex(ht.color, 6, 1),
+      normalMap: tex(mapaNormal(ht.altura, 1.4), 6, 1, { srgb: false }),
+      roughness: 0.94, metalness: 0.02, color: 0xaeb5bd, envMap: env, envMapIntensity: 0.16
+    });
+    MAT.hormigon = new THREE.MeshStandardMaterial({
+      map: tex(hc.color, 2, 1),
+      normalMap: tex(mapaNormal(hc.altura, 1.5), 2, 1, { srgb: false }),
+      roughness: 0.88, metalness: 0.02, color: 0xbcc2c8, envMap: env, envMapIntensity: 0.2
+    });
     MAT.asfalto = new THREE.MeshStandardMaterial({ map: tex(texAsfalto(), 24, 24), roughness: 0.95, color: 0x6a7078 });
-    MAT.balbastro = new THREE.MeshStandardMaterial({ color: 0x9aa2ab, roughness: 0.42, metalness: 0.55, envMap: env, envMapIntensity: 0.7 });
-    MAT.acero = new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.3, metalness: 0.72, envMap: env, envMapIntensity: 0.9 });
-    MAT.rail = new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: 0.28, metalness: 0.85, envMap: env, envMapIntensity: 0.9 });
-    MAT.travesa = new THREE.MeshStandardMaterial({ color: 0x6d7176, roughness: 0.85 });
-    MAT.balasto = new THREE.MeshStandardMaterial({ map: tex(texHormigon(84), 2, 30), roughness: 0.95, color: 0x9aa0a6 });
-    MAT.luz = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xdfefff, emissiveIntensity: 2.6, roughness: 1 });
+
+    const ac = tex(acero(), 2, 2);
+    MAT.acero = new THREE.MeshStandardMaterial({ map: ac, roughness: 0.28, metalness: 0.85, envMap: env, envMapIntensity: 1.1 });
+    MAT.balbastro = new THREE.MeshStandardMaterial({ map: ac, roughness: 0.35, metalness: 0.75, color: 0xc9d0d7, envMap: env, envMapIntensity: 1.0 });
+    MAT.rail = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, roughness: 0.18, metalness: 0.95, envMap: env, envMapIntensity: 1.3 });
+    MAT.travesa = new THREE.MeshStandardMaterial({ color: 0x5f6469, roughness: 0.88 });
+    MAT.balasto = new THREE.MeshStandardMaterial({
+      map: tex(hormigon(78).color, 2, 30),
+      normalMap: tex(mapaNormal(hormigon(78).altura, 1.8), 2, 30, { srgb: false }),
+      roughness: 0.96, color: 0x8f959b
+    });
+    MAT.luz = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf2f7ff, emissiveIntensity: 3.4, roughness: 1 });
     MAT.negro = new THREE.MeshStandardMaterial({ color: 0x0a0e13, roughness: 0.9 });
-    MAT.vidrio = new THREE.MeshPhysicalMaterial({ color: 0xbcd6e6, roughness: 0.06, metalness: 0, transmission: 0.85, thickness: 0.4, transparent: true, opacity: 0.35 });
-    MAT.madera = new THREE.MeshStandardMaterial({ color: 0x8a6440, roughness: 0.65 });
+    MAT.vidrio = new THREE.MeshPhysicalMaterial({ color: 0xbcd6e6, roughness: 0.05, metalness: 0, transmission: 0.9, thickness: 0.4, transparent: true, opacity: 0.32 });
+    MAT.madera = new THREE.MeshStandardMaterial({ color: 0x8a6440, roughness: 0.62, metalness: 0.03, envMap: env, envMapIntensity: 0.3 });
+    MAT.fachada = new THREE.MeshStandardMaterial({ map: tex(texFachada(), 3, 2), roughness: 0.85, color: 0xcfc8bf, envMap: env, envMapIntensity: 0.2 });
     MAT.linea = {};
     Object.keys(COLOR_LINEA).forEach((l) => {
-      MAT.linea[l] = new THREE.MeshStandardMaterial({ color: new THREE.Color(COLOR_LINEA[l]), roughness: 0.5, metalness: 0.1, emissive: new THREE.Color(COLOR_LINEA[l]), emissiveIntensity: 0.12 });
+      MAT.linea[l] = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(COLOR_LINEA[l]), roughness: 0.42, metalness: 0.1,
+        emissive: new THREE.Color(COLOR_LINEA[l]), emissiveIntensity: 0.18, envMap: env, envMapIntensity: 0.4
+      });
     });
-    S.escena.environment = env;
   }
 
   /* ------------------------------------------------------------------ *
@@ -319,7 +544,7 @@
   function caja(w, h, d, mat, x, y, z, rot = 0, siSuelo = false, siMuro = false) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z); m.rotation.y = rot;
-    m.castShadow = false; m.receiveShadow = false;
+    m.castShadow = !!siMuro; m.receiveShadow = true;
     S.escena.add(m);
     if (siSuelo) S.suelos.push(m);
     if (siMuro) S.muros.push(m);
@@ -402,7 +627,7 @@
       const off = medio + M.bordeAnden + M.anchoAnden / 2;
       const px = c[0] + n[0] * off * fuera, pz = c[1] + n[1] * off * fuera;
       // losa
-      caja(M.anchoAnden, 0.95, largo, MAT.anden, px, yAnden - 0.475, pz, rot, true, true);
+      caja(M.anchoAnden, 0.95, largo, conRepeat(MAT.anden, M.anchoAnden / 3.2, largo / 3.2), px, yAnden - 0.475, pz, rot, true, true);
       regRampa(px, pz, rot, largo / 2, M.anchoAnden / 2, yAnden, yAnden, 'anden-' + t.id);
       // borde: nariz + podotáctil + línea blanca
       const offBorde = medio + M.bordeAnden + 0.3;
@@ -412,8 +637,31 @@
       // pared trasera (alicatado) y banda de color
       const offPared = medio + M.bordeAnden + M.anchoAnden + 0.16;
       const wx = c[0] + n[0] * offPared * fuera, wz = c[1] + n[1] * offPared * fuera;
-      caja(0.32, yTecho - yAnden, largo, MAT.alborde, wx, (yTecho + yAnden) / 2, wz, rot, false, true);
+      caja(0.32, yTecho - yAnden, largo, conRepeat(MAT.alborde, largo / 2.4, (yTecho - yAnden) / 2.4), wx, (yTecho + yAnden) / 2, wz, rot, false, true);
+      // zócalo de granito y cornisa de luz indirecta
+      caja(0.1, 0.3, largo, conRepeat(MAT.zocalo, largo / 2, 0.3), c[0] + n[0] * (offPared - 0.24) * fuera, yAnden + 0.15, c[1] + n[1] * (offPared - 0.24) * fuera, rot);
+      caja(0.08, 0.16, largo, MAT.luz, c[0] + n[0] * (offPared - 0.26) * fuera, yTecho - 0.35, c[1] + n[1] * (offPared - 0.26) * fuera, rot);
       caja(0.06, 0.34, largo, MAT.linea[t.linea], c[0] + n[0] * (offPared - 0.19) * fuera, yAnden + 2.25, c[1] + n[1] * (offPared - 0.19) * fuera, rot);
+      // pátina: rodaduras y manchas sobre el andén, roña en la base del muro
+      const matMancha = new THREE.MeshBasicMaterial({ map: tex(texMancha('rodadura'), 1, 1), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.MultiplyBlending });
+      const matMancha2 = new THREE.MeshBasicMaterial({ map: tex(texMancha('grano'), 1, 1), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.MultiplyBlending });
+      for (let k = 0; k < 7; k++) {
+        const t0 = -largo / 2 + 8 + Math.random() * (largo - 16);
+        const u0 = (Math.random() - 0.5) * (M.anchoAnden - 1.6);
+        const mx = c[0] + n[0] * (medio + M.bordeAnden + M.anchoAnden / 2 + u0) * fuera + t.dir[0] * t0;
+        const mz = c[1] + n[1] * (medio + M.bordeAnden + M.anchoAnden / 2 + u0) * fuera + t.dir[1] * t0;
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(3.4 + Math.random() * 4, 2 + Math.random() * 3), k % 2 ? matMancha : matMancha2);
+        pl.rotation.x = -Math.PI / 2; pl.rotation.z = Math.random() * Math.PI;
+        pl.position.set(mx, yAnden + 0.004, mz);
+        S.escena.add(pl);
+      }
+      // roña en la base del muro
+      const matRonha = new THREE.MeshBasicMaterial({ map: tex(texMancha('grano'), 1, 1), transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.MultiplyBlending });
+      const ronha = new THREE.Mesh(new THREE.PlaneGeometry(largo, 0.55), matRonha);
+      ronha.position.set(c[0] + n[0] * (offPared - 0.2) * fuera, yAnden + 0.27, c[1] + n[1] * (offPared - 0.2) * fuera);
+      ronha.rotation.y = rot + (fuera > 0 ? -Math.PI / 2 : Math.PI / 2);
+      S.escena.add(ronha);
+
       // banco y papelera cada 22 m
       for (let k = -1; k <= 1; k++) {
         const t0 = k * 22;
@@ -514,13 +762,24 @@
     }
 
     // luces reales: unas pocas, baratas
-    [-18, 18].forEach((k) => {
+    [-18, 18].forEach((k, idx) => {
       const l = new THREE.PointLight(0xdcecff, 26, 52, 2);
       l.position.set(c[0] + A.dir[0] * k, yTecho - 1.0, c[1] + A.dir[1] * k);
+      if (idx === 0) {
+        l.castShadow = true;
+        l.shadow.mapSize.set(1024, 1024);
+        l.shadow.bias = -0.0012;
+        l.shadow.camera.near = 0.5; l.shadow.camera.far = 52;
+      }
       S.escena.add(l);
     });
-    S.escena.add(new THREE.HemisphereLight(0xbfd6ef, 0x2a2f36, 0.9));
-    S.escena.add(new THREE.AmbientLight(0xbcd0e6, 0.5));
+    // luz con dirección: sin ella los mapas de normal no se leen
+    const rasante = new THREE.DirectionalLight(0xd6e8ff, 0.85);
+    rasante.position.set(c[0] + A.dir[0] * 10, yTecho - 0.4, c[1] + A.dir[1] * 10);
+    rasante.target.position.set(c[0], yAnden, c[1]);
+    S.escena.add(rasante); S.escena.add(rasante.target);
+    S.escena.add(new THREE.HemisphereLight(0x9fc4e8, 0x161a1f, 0.45));
+    S.escena.add(new THREE.AmbientLight(0xa8bcd0, 0.22));
 
     return { A, B, c, rot, n, medio, rH, yAnden, yTecho, largo, W };
   }
@@ -529,7 +788,14 @@
    *  Tren parado en la vía (coche a coche, todo procedural)
    * ------------------------------------------------------------------ */
   function construirTren(t, linea, separacion, nCoches) {
-    const matLateral = new THREE.MeshStandardMaterial({ map: tex(texCoche(linea), 1, 1), roughness: 0.42, metalness: 0.08 });
+    const tc = texCoche(linea);
+    const matLateral = new THREE.MeshStandardMaterial({
+      map: tex(tc.color, 1, 1),
+      normalMap: tex(mapaNormal(tc.altura, 2.6), 1, 1, { srgb: false }),
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: tex(mapaRugosidad(tc.altura, 0.18, 0.55), 1, 1, { srgb: false }),
+      roughness: 1, metalness: 0.25, envMap: MAT.acero.envMap, envMapIntensity: 0.9
+    });
     const matBlanco = new THREE.MeshStandardMaterial({ color: 0xeef1f3, roughness: 0.4, metalness: 0.06 });
     const matTecho = new THREE.MeshStandardMaterial({ color: 0xc3c9ce, roughness: 0.6, metalness: 0.2 });
     const matVentana = new THREE.MeshStandardMaterial({ color: 0x18262f, roughness: 0.12, metalness: 0.6 });
@@ -646,7 +912,7 @@
       [T0, hT0, hU0, hU1], [hT1, T1, hU0, hU1]
     ].forEach(([a, b, d, e]) => {
       const m = p((a + b) / 2, (d + e) / 2);
-      caja(e - d, 0.55, b - a, MAT.anden, m[0], yV - 0.27, m[1], rot, true, true);
+      caja(e - d, 0.55, b - a, conRepeat(MAT.anden, (e - d) / 3.2, (b - a) / 3.2), m[0], yV - 0.27, m[1], rot, true, true);
       regRampa(m[0], m[1], rot, (b - a) / 2, (e - d) / 2, yV, yV, 'vestibulo');
     });
 
@@ -949,7 +1215,9 @@
     S.renderer.setSize(innerWidth, innerHeight, false);
     S.renderer.outputColorSpace = THREE.SRGBColorSpace;
     S.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    S.renderer.toneMappingExposure = 1.05;
+    S.renderer.toneMappingExposure = 1.02;
+    S.renderer.shadowMap.enabled = true;
+    S.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     prepararMateriales();
 
     datos.calle = 22.6;   // pozo_y del catálogo (boca a calle)
