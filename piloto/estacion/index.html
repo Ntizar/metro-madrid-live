@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bilbao · estación L1 (horneada)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #05070a; color: #e9eef4;
+    font: 500 14px/1.4 Inter, system-ui, sans-serif; overflow: hidden; }
+  #lienzo { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; top: 18px; left: 20px; pointer-events: none; }
+  #hud h1 { margin: 0; font-size: 17px; }
+  #hud p { margin: 3px 0 0; font-size: 12px; color: #8fa1b3; }
+  #datos { position: fixed; top: 18px; right: 20px; text-align: right; font-size: 11px; color: #6f8090; }
+  #pie { position: fixed; bottom: 16px; left: 20px; font-size: 12px; color: #7d8d9d; }
+  #carga { position: fixed; inset: 0; display: grid; place-items: center; background: #05070a;
+    font-size: 13px; color: #8fa1b3; transition: opacity .6s; }
+  #carga.oculto { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div id="hud">
+  <h1>Bilbao · andén L1</h1>
+  <p>Nave completa de 12 m horneada en Blender · tren en vía</p>
+</div>
+<div id="datos"></div>
+<div id="pie">ratón: mirar · rueda: acercarse · WASD: andar · T: llamar al tren</div>
+<div id="carga">cargando la nave…</div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.161.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.161.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="visor.js?v=5"></script>
+</body>
+</html>
