@@ -767,9 +767,11 @@
       l.position.set(c[0] + A.dir[0] * k, yTecho - 1.0, c[1] + A.dir[1] * k);
       if (idx === 0) {
         l.castShadow = true;
-        l.shadow.mapSize.set(1024, 1024);
+        l.shadow.mapSize.set(2048, 2048);
+        l.shadow.radius = 4;
         l.shadow.bias = -0.0012;
-        l.shadow.camera.near = 0.5; l.shadow.camera.far = 52;
+        l.shadow.camera.near = 0.5; l.shadow.camera.far = 46;
+        l.shadow.intensity = 0.55;
       }
       S.escena.add(l);
     });
