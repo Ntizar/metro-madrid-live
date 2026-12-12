@@ -2,6 +2,7 @@
 // Toda la iluminación viene en luz.png (bake de Cycles).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const lienzo = document.getElementById('lienzo');
 const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true });
@@ -12,6 +13,9 @@ renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const escena = new THREE.Scene();
+// entorno precalculado: da reflejos especulares sin encender ni una luz
+const pmrem = new THREE.PMREMGenerator(renderer);
+escena.environment = pmrem.fromScene(new RoomEnvironment(), 0.05).texture;
 escena.background = new THREE.Color(0x070a0d);
 
 const camara = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.05, 400);
@@ -28,10 +32,10 @@ function cargar(ruta, srgb) {
 }
 
 const mapas = {
-  albedo: cargar('albedo.png', true),
-  normal: cargar('normal.png', false),
-  rugosidad: cargar('rugosidad.png', false),
-  luz: cargar('luz.png', false)
+  albedo: cargar('albedo.webp', true),
+  normal: cargar('normal.webp', false),
+  rugosidad: cargar('rugosidad.webp', false),
+  luz: cargar('luz.webp', false)
 };
 mapas.luz.wrapS = mapas.luz.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -48,13 +52,13 @@ new GLTFLoader().load('modulo.glb', (gltf) => {
   const mat = new THREE.MeshStandardMaterial({
     map: mapas.albedo,
     normalMap: mapas.normal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.32, 0.32),
     roughnessMap: mapas.rugosidad,
     roughness: 1,
     metalness: 0,
     lightMap: mapas.luz,
     lightMapIntensity: 4.2,
-    envMapIntensity: 0,
+    envMapIntensity: 0.55,
     dithering: true
   });
 
@@ -68,7 +72,7 @@ new GLTFLoader().load('modulo.glb', (gltf) => {
   const tri = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
   document.getElementById('datos').innerHTML =
     `${tri.toFixed(0)} triángulos × ${N} módulos<br>0 luces · 0 sombras en tiempo real`;
-  window.__modulo = { listo: true, triangulos: tri, modulos: N };
+  window.__modulo = { listo: true, triangulos: tri, modulos: N, mat, escena, THREE, camara };
 }, undefined, (e) => {
   document.getElementById('carga').textContent = 'no se pudo cargar el módulo: ' + e;
 });

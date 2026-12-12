@@ -10,6 +10,9 @@ import bpy
 import bmesh
 import math
 import os
+import sys
+
+SOLO_LUZ = 'solo-luz' in sys.argv
 from mathutils import Vector
 
 SALIDA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "salida")
@@ -21,7 +24,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 esc = bpy.context.scene
 esc.render.engine = 'CYCLES'
 esc.cycles.device = 'CPU'
-esc.cycles.samples = 160
+esc.cycles.samples = 96 if 'solo-luz' in sys.argv else 160
 esc.cycles.use_denoising = True
 esc.render.bake.margin = 12
 esc.render.bake.use_clear = True
@@ -268,13 +271,13 @@ for i, x in enumerate((-4.0, 0.0, 4.0)):
     area("luz_%d" % i, (x, A / 2, H - 0.10), (3.4, 0.20), 60.0)
 # lavado de pared: en la realidad la cerámica va bañada por tubos cercanos
 for i, x in enumerate((-4.0, 0.0, 4.0)):
-    l = area("lavado_%d" % i, (x, 0.55, H - 0.35), (3.2, 0.12), 34.0)
-    l.rotation_euler = (math.radians(62), 0, 0)
+    l = area("lavado_%d" % i, (x, 0.75, H - 0.30), (3.2, 0.12), 20.0)
+    l.rotation_euler = (math.radians(-64), 0, 0)
 # ambiente mínimo: sin él, las esquinas quedan negras
 mundo = bpy.data.worlds.new("mundo")
 mundo.use_nodes = True
 mundo.node_tree.nodes["Background"].inputs[0].default_value = (0.05, 0.06, 0.08, 1)
-mundo.node_tree.nodes["Background"].inputs[1].default_value = 0.55
+mundo.node_tree.nodes["Background"].inputs[1].default_value = 1.1
 esc.world = mundo
 
 # ---------------------------------------------------------------- unir y desplegar UV
@@ -318,15 +321,16 @@ def hornear(nombre, **kw):
     print("HORNEADO:", ruta)
     return ruta
 
-# 1) albedo (color puro, sin luz)
-esc.render.bake.use_pass_direct = False
-esc.render.bake.use_pass_indirect = False
-esc.render.bake.use_pass_color = True
-bpy.ops.object.bake(type='DIFFUSE')
-img.filepath_raw = os.path.join(SALIDA, "albedo.png"); img.file_format = 'PNG'; img.save()
-print("HORNEADO: albedo")
+if not SOLO_LUZ:
+    # 1) albedo (color puro, sin luz)
+    esc.render.bake.use_pass_direct = False
+    esc.render.bake.use_pass_indirect = False
+    esc.render.bake.use_pass_color = True
+    bpy.ops.object.bake(type='DIFFUSE')
+    img.filepath_raw = os.path.join(SALIDA, "albedo.png"); img.file_format = 'PNG'; img.save()
+    print("HORNEADO: albedo")
 
-# 2) luz (directa + indirecta, sin color)
+# 2) luz (directa + indirecta, sin color) — siempre
 img.colorspace_settings.name = 'Non-Color'
 esc.render.bake.use_pass_direct = True
 esc.render.bake.use_pass_indirect = True
@@ -335,16 +339,17 @@ bpy.ops.object.bake(type='DIFFUSE')
 img.filepath_raw = os.path.join(SALIDA, "luz.png"); img.file_format = 'PNG'; img.save()
 print("HORNEADO: luz")
 
-# 3) rugosidad
-bpy.ops.object.bake(type='ROUGHNESS')
-img.filepath_raw = os.path.join(SALIDA, "rugosidad.png"); img.file_format = 'PNG'; img.save()
-print("HORNEADO: rugosidad")
+if not SOLO_LUZ:
+    # 3) rugosidad
+    bpy.ops.object.bake(type='ROUGHNESS')
+    img.filepath_raw = os.path.join(SALIDA, "rugosidad.png"); img.file_format = 'PNG'; img.save()
+    print("HORNEADO: rugosidad")
 
-# 4) normal tangente (recoge el relieve del bump)
-esc.render.bake.normal_space = 'TANGENT'
-bpy.ops.object.bake(type='NORMAL')
-img.filepath_raw = os.path.join(SALIDA, "normal.png"); img.file_format = 'PNG'; img.save()
-print("HORNEADO: normal")
+    # 4) normal tangente (recoge el relieve del bump)
+    esc.render.bake.normal_space = 'TANGENT'
+    bpy.ops.object.bake(type='NORMAL')
+    img.filepath_raw = os.path.join(SALIDA, "normal.png"); img.file_format = 'PNG'; img.save()
+    print("HORNEADO: normal")
 
 # ---------------------------------------------------------------- exportar
 bpy.ops.export_scene.gltf(

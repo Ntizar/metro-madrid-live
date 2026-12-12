@@ -33,8 +33,8 @@ En el navegador: **cero luces y cero sombras en tiempo real**. `MeshStandardMate
 | | |
 |---|---|
 | Triángulos por módulo | 1.188 |
-| Texturas | 4 × 2048² (9,5 MB en PNG) |
-| Luces en tiempo real | 0 |
+| Texturas | 4 × 2048² en WebP (1,0 MB en total) |
+| Luces en tiempo real | 0 (solo un entorno precalculado para los reflejos) |
 | Horneado | ~20 min (2 vCPU, sin GPU), una vez |
 | Coste en el navegador | el de dibujar 1 malla con 4 texturas |
 
@@ -43,8 +43,12 @@ En el navegador: **cero luces y cero sombras en tiempo real**. `MeshStandardMate
 El módulo se instancia: 12 m × N. La luz horneada se repite con él, así que la variación entre
 módulos hay que meterla con decales (manchas, carteles) encima, no rehorneando.
 
-## Pendiente
+## Lo que todavía no está
 
-- Bajar los PNG a KTX2 (Basis) para que pesen una cuarta parte.
-- Horneado de AO aparte, para oscurecer rincones.
-- Un segundo módulo con la boca del túnel, que es donde el jugador entra.
+- **Horneado de AO aparte**: sin él, los rincones y las patas del banco no se asientan y los
+  objetos parecen flotar. Es el siguiente paso y son 15 minutos de Cycles.
+- **Lado de vías vacío**: el módulo no trae lecho de vía ni pared de enfrente, así que la mitad
+  izquierda de la imagen es un negro que rompe la escena.
+- **Diseño de la luz**: el lavado de pared sale como un brochazo difuso. Pide más fuentes y menos
+  potencia por fuente, no más postproceso.
+- KTX2 (Basis) en vez de WebP, si algún día pesa demasiado.
