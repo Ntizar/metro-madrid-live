@@ -159,8 +159,11 @@ function calidad(dt) {
   if (t < 2500) return;
   const fps = frames * 1000 / t;
   ajustado = true;
-  if (fps < 30) {
+  const forzar = new URLSearchParams(location.search).get('env');
+  if (fps < 24 && forzar !== '1') {
     renderer.setPixelRatio(1);
+  }
+  if (fps < 12 && forzar !== '1') {
     escena.environment = null;
     escena.traverse((o) => { if (o.material) o.material.envMapIntensity = 0; });
     document.getElementById('pie').textContent += '  ·  modo ligero (' + fps.toFixed(0) + ' fps)';
